@@ -10,7 +10,7 @@ function makeBackup(d, now) {
   const patterns = {};
   for (const k in d.patterns || {}) if (!d.patterns[k].deleted) patterns[k] = d.patterns[k];
   return { app: BACKUP_APP, kind: "backup", version: 1, savedAt: now, data: {
-    patterns, progress: d.progress || {}, prefs: d.prefs || {}, notes: (d.notes || []).filter(n => !n.deleted) } };
+    patterns, progress: d.progress || {}, prefs: d.prefs || {}, times: d.times || {}, notes: (d.notes || []).filter(n => !n.deleted) } };
 }
 
 // A saved chart pattern, checked the same strict way imports are: anything odd is refused, unknown fields dropped.
@@ -39,7 +39,7 @@ function readBackup(text) {
   try { b = JSON.parse(text); } catch (e) { throw new Error("That file isn't a Row by Row backup."); }
   if (!b || b.app !== BACKUP_APP || b.kind !== "backup" || !b.data || typeof b.data !== "object") throw new Error("That file isn't a Row by Row backup.");
   if (b.version > 1) throw new Error("That backup was made by a newer version of Row by Row. Close the app, open it again, and try once more.");
-  const src = b.data, out = { savedAt: Number.isFinite(b.savedAt) ? b.savedAt : 0, patterns: {}, progress: {}, prefs: {}, notes: [], skipped: 0 };
+  const src = b.data, out = { savedAt: Number.isFinite(b.savedAt) ? b.savedAt : 0, patterns: {}, progress: {}, prefs: {}, times: {}, notes: [], skipped: 0 };
   for (const k in src.patterns || {}) {
     try {
       const p = src.patterns[k];
@@ -52,6 +52,12 @@ function readBackup(text) {
   for (const k in src.progress || {}) {
     const r = src.progress[k];
     if (k.length <= 200 && r && nat(r.step) && (r.inrow === undefined || nat(r.inrow))) out.progress[k] = { step: r.step, inrow: r.inrow || 0 };
+  }
+  const ms = v => Number.isInteger(v) && v >= 0 && v < 1e11;   // crochet time, up to about three years
+  const msMap = (o, okKey) => { const m = {}; if (o && typeof o === "object") for (const x in o) if (okKey(x) && ms(o[x])) m[x] = o[x]; return m; };
+  for (const k in src.times || {}) {
+    const r = src.times[k];
+    if (k.length <= 200 && r && ms(r.ms)) out.times[k] = { ms: r.ms, rows: msMap(r.rows, x => /^\d{1,6}$/.test(x)), colors: msMap(r.colors, x => x.length === 1) };
   }
   for (const k in src.prefs || {}) {
     const r = src.prefs[k];
@@ -81,6 +87,7 @@ function restoreInto(d, b) {
     if (at(r) > (cur ? at(cur) : 0)) { d.progress[k] = { step: r.step, inrow: r.inrow }; did.places++; }   // only ever forward
   }
   for (const k in b.prefs) if (!d.prefs[k]) d.prefs[k] = b.prefs[k];
+  for (const k in b.times || {}) if (b.times[k].ms > (((d.times || {})[k] || {}).ms || 0)) (d.times = d.times || {})[k] = b.times[k];   // more time wins
   const have = new Set(d.notes.map(n => String(n.id)));
   for (const n of b.notes) if (!have.has(String(n.id))) { d.notes.push(n); did.notes++; }
   if (did.notes) d.notes.sort((a, c) => a.id - c.id);

@@ -12,9 +12,10 @@ const DEFAULTS = { progress: '{"step":0,"inrow":0}', prefs: '{"mode":"rows","han
 const strip = o => { const { t, ...rest } = o; return JSON.stringify(rest); };
 // Patterns she makes live in data.patterns by id; a deleted one becomes { deleted: true } so the delete syncs.
 if (!data.patterns) data.patterns = {};
+if (!data.times) data.times = {};   // crochet time per pattern, see the timer below
 function syncedEntries() {
   const out = [];
-  for (const sec of ["progress", "prefs", "patterns"]) for (const k in data[sec]) out.push([sec, k, data[sec][k]]);
+  for (const sec of ["progress", "prefs", "patterns", "times"]) for (const k in data[sec]) out.push([sec, k, data[sec][k]]);
   (data.notes || []).forEach(n => out.push(["notes", String(n.id), n]));
   return out;
 }
@@ -72,6 +73,7 @@ function progressFor(p) { return data.progress[progKey(p)] || (data.progress[pro
 // Move her place. A move backwards remembers how far along she had been (back), so sync knows
 // it was on purpose and lets it replace that place on her other devices. See newer() in sync.js.
 function moveTo(pr, step, inrow) {
+  if (clock && data.progress[clock.key] === pr) clockFlush();   // the time so far goes to the color she just finished
   remember(pr, pr.t || Date.now());   // the spot she's leaving (in case it never got logged, e.g. it came from sync)
   const before = Math.max(pr.step * 1000 + (pr.inrow || 0), pr.back || 0);
   pr.step = step; pr.inrow = inrow;
@@ -93,6 +95,85 @@ function remember(pr, t) {
   if (list.length > HIST_MAX) list.splice(0, list.length - HIST_MAX);
   try { localStorage.setItem(HIST_KEY, JSON.stringify(hist)); } catch (e) {}
 }
+// ---------- crochet timer: how long a pattern takes, by row and by color ----------
+// It counts while the pattern's row screen (or its whole chart or time screen) is open and the app is in front,
+// so leaving the app or the screen going off stops it by itself. Pause is for breaks with the app still open.
+// She taps each color when she finishes it, so the time since the last tap goes to that color and to the row.
+// Synced like her place: data.times[progress key] = { ms, rows: { step: ms }, colors: { code: ms } }.
+// Paused or not is per device (rowbyrow.timer). An hour with no taps pauses it, in case she walked away.
+const TIMER_KEY = "rowbyrow.timer", IDLE_MS = 60 * 60e3, NO_TIME = { ms: 0, rows: {}, colors: {} };
+let timerPaused = false, idlePaused = false, clock = null, lastTouch = Date.now();   // clock = { p, key, from } while counting
+try { timerPaused = localStorage.getItem(TIMER_KEY) === "paused"; } catch (e) {}
+const timeOf = key => data.times[key] || NO_TIME;
+function clockFlush() {
+  if (!clock) return;
+  const now = Date.now(), ms = Math.max(0, now - clock.from), pr = data.progress[clock.key];
+  clock.from = now;
+  if (!ms || !pr || progKey(clock.p) !== clock.key) return;
+  const s = stepsFor(clock.p)[pr.step];
+  if (!s) return;
+  const tm = data.times[clock.key] || (data.times[clock.key] = { ms: 0, rows: {}, colors: {} });
+  tm.rows = tm.rows || {}; tm.colors = tm.colors || {};
+  tm.ms = (tm.ms || 0) + ms; tm.rows[pr.step] = (tm.rows[pr.step] || 0) + ms;
+  const run = s.runs[pr.inrow || 0];   // none once every color is ticked: that time counts for the row only
+  if (run) tm.colors[run.k] = (tm.colors[run.k] || 0) + ms;
+}
+function clockWanted() {
+  const [view, id] = route();
+  if (timerPaused || document.visibilityState !== "visible" || !["work", "full", "time"].includes(view)) return null;
+  const p = findPattern(id);
+  if (!p || !p.grid || progressFor(p).step >= stepsFor(p).length) return null;
+  return { p, key: progKey(p) };
+}
+function clockSync() {   // after every redraw: start, keep or stop the clock
+  const want = clockWanted();
+  if (clock && (!want || want.key !== clock.key)) { clockFlush(); clock = null; save(); }
+  if (want && !clock) clock = { ...want, from: Date.now() };
+  else if (want) clock.p = want.p;   // sync can swap in a fresh copy of the pattern
+  paintClock();
+}
+function setPaused(v, idle = false) {
+  if (v) { clockFlush(); clock = null; }
+  timerPaused = v; idlePaused = v && idle;
+  try { v ? localStorage.setItem(TIMER_KEY, "paused") : localStorage.removeItem(TIMER_KEY); } catch (e) {}
+}
+const clockStr = ms => {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = n => String(n).padStart(2, "0");
+  return (h ? h + ":" + two(m) : m) + ":" + two(s % 60);
+};
+const durWords = ms => {
+  const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+  return h ? `${h} hr${m % 60 ? ` ${m % 60} min` : ""}` : m ? `${m} min` : ms > 0 ? "under 1 min" : "0 min";
+};
+function paintClock() {   // the ticking numbers on the row screen
+  const els = document.querySelectorAll("[data-clock]");
+  if (!els.length) return;
+  const p = findPattern(route()[1]);
+  if (!p || !p.grid) return;
+  const key = progKey(p), tm = timeOf(key), live = clock && clock.key === key ? Date.now() - clock.from : 0, step = progressFor(p).step;
+  els.forEach(el => el.textContent = clockStr((el.dataset.clock === "row" ? (tm.rows || {})[step] || 0 : tm.ms || 0) + live));
+}
+let clockTicks = 0;
+setInterval(() => {
+  if (clock && Date.now() - lastTouch > IDLE_MS) { setPaused(true, true); save(); return render(); }
+  paintClock();
+  if (clock && ++clockTicks % 60 === 0) { clockFlush(); save(); }   // keep it saved (and synced) about once a minute
+}, 1000);
+["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { lastTouch = Date.now(); }, true));
+document.addEventListener("visibilitychange", () => { lastTouch = Date.now(); clockSync(); });
+const TIMER_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.8h5"/></svg>`;
+const PAUSE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.3" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.3" fill="currentColor"/></svg>`;
+const PLAY_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7.5 4.8v14.4a1 1 0 0 0 1.5.86l11.5-7.2a1 1 0 0 0 0-1.72L9 3.94a1 1 0 0 0-1.5.86z" fill="currentColor"/></svg>`;
+function timerHtml(p) {
+  return `<div class="timer ${timerPaused ? "paused" : ""}">
+      <button class="timer-read" data-go="#time/${p.id}" aria-label="Your crochet time. Tap for time by color and row.">
+        <span class="timer-icon">${TIMER_SVG}</span>
+        <span><b data-clock="total">0:00</b> <span class="small muted">${timerPaused ? "paused" : "total"}</span></span>
+        <span class="small"><span class="muted">this row</span> <b data-clock="row">0:00</b></span></button>
+      <button class="pill timer-btn" data-act="timer">${timerPaused ? PLAY_SVG + "Resume" : PAUSE_SVG + "Pause"}</button>
+    </div>${idlePaused ? `<p class="small" role="status" style="margin:0;color:var(--warm)">The timer paused itself after an hour with no taps. Tap Resume when you're crocheting again.</p>` : ""}`;
+}
+
 const stepCache = new WeakMap();   // per pattern object, so a pattern replaced by sync gets fresh steps
 function stepsFor(p) {
   const pr = prefsFor(p), key = progKey(p);
@@ -192,7 +273,8 @@ window.addEventListener("resize", () => {
   lastWidth = innerWidth; clearTimeout(window._rz); window._rz = setTimeout(render, 150);
 });
 
-function render() {
+function render() { renderScreen(); clockSync(); }
+function renderScreen() {
   const [view, id, sub] = route();
   const p = findPattern(id);
   if (view !== "work" && view !== "piece" && view !== "full") releaseWakeLock();
@@ -215,6 +297,7 @@ function render() {
   if (view === "pattern" && p) return renderPattern(p);
   if (view === "work" && p) return renderWork(p);
   if (view === "full" && p) return renderFull(p);
+  if (view === "time" && p && p.grid) return renderTime(p);
   renderHome();
 }
 
@@ -382,6 +465,7 @@ function renderPattern(p) {
       </div>
       <p class="small" id="jumpMsg" hidden></p>
       ${(hist[progKey(p)] || []).length ? histBtn(`#history/${p.id}`, "btn quiet") : ""}
+      ${timeOf(progKey(p)).ms ? `<button class="btn quiet hist-btn" data-go="#time/${p.id}">${TIMER_SVG}Your time: ${durWords(timeOf(progKey(p)).ms)}</button>` : ""}
     </div>
     <div class="card">
       <h2>Yarn</h2>
@@ -490,6 +574,7 @@ function renderWork(p) {
         <div class="title"><b>All ${steps.length} rows done</b><span>${esc(p.name)}</span></div></div>
       <div class="card stack taped"><b style="font:800 2em/1 var(--font-head)">Finished!</b>
         <p style="margin:0">Weave in your ends, add a border if you like, and block it flat.</p>
+        ${timeOf(progKey(p)).ms ? `<button class="btn quiet hist-btn" data-go="#time/${p.id}">${TIMER_SVG}It took you ${durWords(timeOf(progKey(p)).ms)}</button>` : ""}
         ${loveLine()}
         <div class="chart-wrap" id="chartWrap"><canvas id="chart"></canvas></div>
         <button class="btn quiet" data-act="prev">Go back to Row ${steps.length}</button>
@@ -512,6 +597,7 @@ function renderWork(p) {
       ${NOTES_BTN}<button class="iconbtn" data-act="scale" aria-label="Change text size">Aa</button>
     </div>
     <div class="bar"><i style="width:${pr.step / steps.length * 100}%"></i></div>
+    ${timerHtml(p)}
     <div class="card stack taped tape-mint">
       <div class="row-title"><b>Row ${s.n}</b><span class="count-badge">${s.count} ${unitWord(p, s.count)}</span></div>
       <div class="dir">${s.side ? s.side + " · " : ""}${s.direction.replace(/^./, c => c.toUpperCase())}</div>
@@ -549,6 +635,50 @@ function renderWork(p) {
     const [y, x] = s.cells[Math.min(at, s.cells.length - 1)];
     wrap.scrollTop = (y + .5) * cell - wrap.clientHeight / 2; wrap.scrollLeft = (x + .5) * cell - wrap.clientWidth / 2;
   }
+}
+
+// ---------- her time on a pattern: total, by color, by row, and a guess at what's left ----------
+function renderTime(p) {
+  clockFlush();   // up to this second (the clock keeps going on this screen)
+  const steps = stepsFor(p), pr = progressFor(p), cm = colorMap(p), key = progKey(p), tm = timeOf(key);
+  const rows = tm.rows || {}, colors = tm.colors || {}, done = pr.step >= steps.length;
+  // Her pace from the finished rows that were timed, in ms per stitch, for a rough time left.
+  let ms = 0, sts = 0;
+  for (let i = 0; i < Math.min(pr.step, steps.length); i++) if (rows[i]) { ms += rows[i]; sts += steps[i].count; }
+  let left = 0;
+  if (!done) { const s = steps[pr.step]; left = s.count; for (let i = 0; i < (pr.inrow || 0) && i < s.runs.length; i++) left -= s.runs[i].n;
+    for (let i = pr.step + 1; i < steps.length; i++) left += steps[i].count; }
+  const timedRows = Object.keys(rows).filter(i => +i < pr.step).length;
+  const pace = !done && timedRows >= 2 && sts ? `<p style="margin:0">At your pace, about <b>${durWords(left * ms / sts)}</b> to go.</p>` : "";
+  const byColor = Object.keys(colors).filter(k => cm[k] && colors[k] > 0).sort((a, b) => colors[b] - colors[a]), top = colors[byColor[0]] || 1;
+  const byRow = Object.keys(rows).filter(i => steps[i] && rows[i] > 0).sort((a, b) => b - a);
+  app.innerHTML = `
+  <div class="screen stack">
+    <div class="topbar"><button class="iconbtn" data-go="${done ? `#pattern/${p.id}` : `#work/${p.id}`}" aria-label="Back">←</button>${HOME_BTN}
+      <div class="title"><b>Your time</b><span>${esc(p.name)}</span></div></div>
+    <div class="card stack taped">
+      <div class="field-label" style="margin:0">${done ? "It took you" : "Crochet time so far"}</div>
+      <b class="time-big">${durWords(tm.ms || 0)}</b>
+      ${timedRows ? `<p class="small muted" style="margin:0">${timedRows} finished ${timedRows === 1 ? "row" : "rows"} timed, about ${durWords(sts ? ms / timedRows : 0)} each.</p>` : ""}
+      ${pace}
+    </div>
+    ${byColor.length ? `<div class="card stack"><h2 style="margin:0">By color</h2>${byColor.map(k => `
+      <div class="time-row"><span class="sw" style="background:${cm[k].hex}"></span>
+        <span><b>${esc(cm[k].name || k)}</b><span class="time-bar"><i style="width:${colors[k] / top * 100}%;background:${cm[k].hex}"></i></span></span>
+        <span class="num">${durWords(colors[k])}</span></div>`).join("")}</div>` : ""}
+    ${byRow.length ? `<div class="card stack"><h2 style="margin:0">By row</h2><div class="time-rows">${byRow.map(i => `
+      <div><span>Row ${steps[i].n}</span><b>${durWords(rows[i])}</b></div>`).join("")}</div></div>` : ""}
+    <p class="small muted" style="margin:0">The timer runs while this pattern's row screen is open, and stops by itself when you leave the app
+      or the screen goes off. Tap <b>Pause</b> for breaks. Time goes to the color you're on, so tap each color when you finish it.</p>
+    <div class="card confirm">
+      <button class="btn quiet" data-act="time-reset-ask">Reset the timer for this pattern</button>
+      <div id="timeResetConfirm" class="confirm" hidden>
+        <p class="small" style="margin:0">This sets your time on ${esc(p.name)} back to zero on all your devices.</p>
+        <button class="btn danger" data-act="time-reset">Yes, reset it</button>
+        <button class="btn quiet" data-act="reset-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 // ---------- history: where she's been, newest first, each with a way back ----------
@@ -848,12 +978,17 @@ app.addEventListener("click", e => {
     const sure = chipAsk && chipAsk.i === i && chipAsk.key === location.hash + pr.step && Date.now() - chipAsk.t < 4000;
     if (!t.classList.contains("next") && i !== done - 1 && !sure) return askChip(t, i, i < done, location.hash + pr.step);
     chipAsk = null;
+    if (timerPaused && i >= done) setPaused(false);   // ticking a color means she's crocheting again
     moveTo(pr, pr.step, i < done ? i : i + 1); save(); return render();
   }
   const act = t.dataset.act, pr = p && progressFor(p);
   if (act === "scale") return cycleScale();
   if (act === "zoom") { zoomed = data.settings.zoom = !zoomed; save(); return render(); }
   if (act === "fullzoom") { fullZoomed = !fullZoomed; return render(); }
+  if (act === "timer") { setPaused(!timerPaused); save(); return render(); }
+  if (act === "time-reset-ask") { document.getElementById("timeResetConfirm").hidden = false; t.hidden = true; return; }
+  if (act === "time-reset") { data.times[progKey(p)] = { ms: 0, rows: {}, colors: {} }; if (clock) clock.from = Date.now(); save(); return render(); }
+  if (act === "next" && timerPaused) setPaused(false);
   if (act === "next") { moveTo(pr, pr.step + 1, 0); save(); render(); if (Math.random() < 1 / 30) loveToast(); return scrollTo(0, 0); }
   if (act === "prev") { moveTo(pr, Math.max(0, pr.step - 1), 0); save(); render(); return scrollTo(0, 0); }
   if (act === "reset-ask") { document.getElementById("resetConfirm").hidden = false; t.hidden = true; return; }

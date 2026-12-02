@@ -60,6 +60,25 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       const tip = await page.evaluate(() => c2cTip(c2cSteps(BUILTIN_PATTERNS[0].grid)[59], 51, 60));
       ok(full[0] === "#full/monster-duo" && full[1] && full[2] && await page.evaluate(() => location.hash) === "#work/monster-duo" && /top right corner.*both ends/.test(tip),
         `${scheme}: tapping the chart shows all of it on screen, back returns, and C2C row 60 says it reaches the corner (${full})`);
+      // Crochet timer: the time since her last tap goes to the color she's on and to the row. Pause stops it,
+      // ticking a color starts it again, an hour with no taps pauses it, and the time screen shows it by color and row.
+      await page.goto(URL + "#work/monster-duo", { waitUntil: "load" }); await page.waitForSelector(".timer");
+      const clockText = () => page.$eval('[data-clock="total"]', e => e.textContent);
+      const t0 = await clockText(); await wait(2200); const t1 = await clockText();
+      const code = await page.evaluate(() => { const p = findPattern("monster-duo"), pr = progressFor(p); clock.from -= 65000; return stepsFor(p)[pr.step].runs[pr.inrow].k; });
+      await page.click(".chip.next"); await wait(100);
+      const tm = await page.evaluate(() => JSON.parse(localStorage.getItem("rowbyrow.v1")).times["monster-duo|rows|right"]);
+      await page.click('[data-act="timer"]'); await wait(100);
+      const paused = await page.evaluate(() => [!!document.querySelector(".timer.paused"), clock === null, localStorage.getItem("rowbyrow.timer")].join());
+      await page.click(".chip.next"); await wait(100);
+      const resumed = await page.evaluate(() => !document.querySelector(".timer.paused") && !!clock);
+      await page.evaluate(() => { lastTouch = Date.now() - IDLE_MS - 1; }); await wait(1300);
+      const idle = await page.evaluate(() => [!!document.querySelector(".timer.paused"), /no taps/.test(document.body.innerText)].join());
+      await page.click('[data-act="timer"]'); await wait(100);
+      await page.click(".timer-read"); await page.waitForSelector(".time-big");
+      const screen = await page.evaluate(() => [document.querySelectorAll(".time-row").length >= 1, /Row 24/.test(document.body.innerText), document.documentElement.scrollWidth <= innerWidth, !!clock].join());
+      ok(t0 !== t1 && tm && tm.ms >= 65000 && tm.colors[code] >= 65000 && tm.rows[23] >= 65000 && paused === "true,true,paused" && resumed && idle === "true,true" && screen === "true,true,true,true",
+        `${scheme}: the timer ticks, credits the color and row, pauses, restarts on a tick, pauses after an hour idle, and shows the time screen (${t0} ${t1} ${tm && tm.ms} ${paused} ${resumed} ${idle} ${screen})`);
       await page.goto(URL, { waitUntil: "load" });
     }
     // Light or dark under More: the opposite of the phone's setting sticks across a reload; Match phone goes back.
@@ -288,9 +307,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       ok(r.frShown && r.said && r.said[0] === "Je t'aime, maman" && r.said[1] === "fr-FR" && r.jaShown && r.hawHidden,
         `tapping Hear it reads the note in its own language, and it's hidden without a voice (${JSON.stringify(r)})`);
     }
+    await page.goto(URL + "#home", { waitUntil: "load" });   // off the row screen first, so the timer saving as the page hides can't undo this edit
     await page.evaluate(() => { const d = JSON.parse(localStorage.getItem("rowbyrow.v1")); d.progress["monster-duo|rows|right"] = { step: 60, inrow: 0, t: Date.now() };
       localStorage.setItem("rowbyrow.v1", JSON.stringify(d)); });
-    await page.goto(URL + "#work/monster-duo", { waitUntil: "load" }); await page.reload({ waitUntil: "load" });
+    await page.reload({ waitUntil: "load" }); await page.goto(URL + "#work/monster-duo", { waitUntil: "load" });
     ok(await page.evaluate(() => /Finished!/.test(document.body.innerText) && !!document.querySelector(".love")), "the finished screen has a note");
     await page.screenshot({ path: OUT + "love-finished.png", fullPage: true });
 

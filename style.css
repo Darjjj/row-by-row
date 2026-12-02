@@ -281,6 +281,24 @@ input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px
 /* ready-made patterns */
 .pill { flex: none; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 0 15px; min-height: 40px; font-weight: 700; font-size: .88em; cursor: pointer; }
 .hist-btn { display: inline-flex; align-items: center; gap: 6px; }
+/* crochet timer on the row screen, and the time screen */
+.timer { display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 999px; padding: 4px 4px 4px 12px; box-shadow: var(--shadow); }
+.timer-read { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 14px; background: none; border: 0; padding: 4px 0; min-height: 40px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.timer-read b { font-variant-numeric: tabular-nums; }
+.timer-icon { display: inline-flex; color: var(--done); }
+.timer.paused { background: var(--warm-soft); }
+.timer.paused .timer-icon { color: var(--warm); }
+.timer-btn { display: inline-flex; align-items: center; gap: 6px; }
+.timer.paused .timer-btn { background: var(--warm); border-color: var(--warm); color: #fff; }
+.time-big { font: 800 2.2em/1.1 var(--font-head); }
+.time-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 6.2em; align-items: center; gap: 10px; }
+.time-row .sw { width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.time-row > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.time-bar { display: block; height: 8px; border-radius: 99px; background: var(--accent-soft); overflow: hidden; }
+.time-bar i { display: block; height: 100%; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.time-row .num { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.time-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 18px; }
+.time-rows > div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .hist-btn svg { flex: none; }
 .btn.hist-btn { justify-content: center; }
 .hist-list { display: grid; padding-top: 4px; padding-bottom: 4px; }

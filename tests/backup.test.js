@@ -72,4 +72,13 @@ const e2 = readBackup(JSON.stringify(evil));
 ok(e2.skipped === 3 && !e2.patterns.bad1 && !e2.patterns.mismatch && e2.patterns.pabc123.extra === undefined && !e2.progress["x|rows|right"] && !e2.prefs.q,
   "broken patterns, odd places and unknown fields are dropped (" + e2.skipped + " skipped)");
 
+// Crochet time comes back too; more time wins, and odd values are dropped
+const timed = clone(phone); timed.times = { "pabc123|rows|right": { ms: 90000, rows: { 0: 60000, 1: 30000, x: 5 }, colors: { A: 90000, AB: 1, B: -3 }, t: 9 } };
+const tb = readBackup(JSON.stringify(makeBackup(timed, 1)));
+const tr = tb.times["pabc123|rows|right"];
+ok(tr.ms === 90000 && tr.rows[0] === 60000 && tr.rows.x === undefined && tr.colors.A === 90000 && tr.colors.AB === undefined && tr.colors.B === undefined, "crochet time is in the backup, odd entries dropped");
+const more = clone(phone); more.times = { "pabc123|rows|right": { ms: 500000, rows: {}, colors: {} } };
+restoreInto(more, tb); const fresh = clone(phone); restoreInto(fresh, tb);
+ok(more.times["pabc123|rows|right"].ms === 500000 && fresh.times["pabc123|rows|right"].ms === 90000, "restoring never lowers her time, and brings it back when it's missing");
+
 console.log(fails ? fails + " failed" : "all passed"); process.exit(fails ? 1 : 0);

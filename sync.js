@@ -1,5 +1,5 @@
 // Sync between devices with Firebase (Google sign-in + Firestore).
-// Each signed-in person has one document: users/{uid}/state/main = { progress, prefs, notes }.
+// Each signed-in person has one document: users/{uid}/state/main = { progress, prefs, patterns, times, notes }.
 // Every entry carries t (when it last changed); the newest copy of each entry wins.
 "use strict";
 (function () {
@@ -38,7 +38,7 @@
     return ta - tb;
   }
   // first: this device is joining this account for the first time, so the cloud's style choices win.
-  const SECTIONS = ["progress", "prefs", "patterns"];   // maps of entries keyed by id (notes are a list locally)
+  const SECTIONS = ["progress", "prefs", "patterns", "times"];   // maps of entries keyed by id (notes are a list locally)
   function mergeRemote(data, remote, first) {   // copy winning remote entries into data; returns true if anything changed
     let any = false;
     for (const sec of SECTIONS) {
